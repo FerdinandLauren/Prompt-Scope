@@ -65,6 +65,7 @@ function secretsFor(context: AiRequestContext, providers: ResolvedProvider[]): s
     process.env.GEMINI_API_KEY,
     process.env.VIKEY_API_KEY,
     process.env.DATTIO_API_KEY,
+    process.env.ROUTER9_API_KEY,
   ].filter((value): value is string => Boolean(value));
 }
 
@@ -111,13 +112,34 @@ function buildPlan(
   return plan;
 }
 
-/** The extra Gemini model attempt that existed before multi-provider routing. */
-function geminiModelFallback(candidate: Candidate, tried: Set<string>): Candidate | null {
-  if (candidate.provider.id !== "gemini") return null;
-  const next = candidate.provider.models.find(
-    (model) => model.id !== candidate.model && !tried.has(`${candidate.provider.id}:${model.id}`),
+/**
+ * A second model from the same provider, when the provider publishes more than
+ * one. Gemini has always used this for a busy model. 9Router additionally uses
+ * it when it lists a free model it cannot currently serve: the gateway answers
+ * HTTP 400 "Model is unavailable", which must not stop the whole request.
+ */
+function sameProviderModelFallback(
+  candidate: Candidate,
+  tried: Set<string>,
+  error: AiError,
+): Candidate | null {
+  const provider = candidate.provider;
+  if (provider.id !== "gemini" && provider.id !== "router9") return null;
+
+  const eligible =
+    error.code === "provider_overloaded" ||
+    (provider.id === "router9" &&
+      (error.code === "model_unavailable" ||
+        (error.code === "invalid_request" &&
+          /model.{0,40}(unavailable|not found|not supported|does not exist)/i.test(
+            error.detail ?? "",
+          ))));
+  if (!eligible) return null;
+
+  const next = provider.models.find(
+    (model) => model.id !== candidate.model && !tried.has(`${provider.id}:${model.id}`),
   );
-  return next ? { provider: candidate.provider, model: next.id } : null;
+  return next ? { provider, model: next.id } : null;
 }
 
 function delay(ms: number) {
@@ -244,30 +266,30 @@ export async function executeStructured<T>(
         return await attempt(candidate, request, secrets);
       } catch (error) {
         const normalized = error instanceof AiError ? error : normalizeProviderError(error, secrets);
-        if (!isFallbackEligible(normalized)) throw normalized;
-        failures.push(normalized);
+        let failure = normalized;
 
-        // A busy model within the same provider gets one quieter model, which
-        // preserves the previous Gemini 503 behaviour.
-        if (
-          normalized.code === "provider_overloaded" &&
-          (routing.mode === "auto_fallback" || routing.fallbackEnabled)
-        ) {
-          const fallback = geminiModelFallback(candidate, triedThisRound);
-          if (fallback) {
-            triedThisRound.add(`${fallback.provider.id}:${fallback.model}`);
-            try {
-              return await attempt(fallback, request, secrets);
-            } catch (fallbackError) {
-              const next =
-                fallbackError instanceof AiError
-                  ? fallbackError
-                  : normalizeProviderError(fallbackError, secrets);
-              if (!isFallbackEligible(next)) throw next;
-              failures.push(next);
-            }
+        // A second model from the same provider is tried before giving up or
+        // switching provider. Gemini keeps its busy-model behaviour; 9Router
+        // uses it when a listed free model is currently unavailable.
+        const fallback =
+          routing.mode === "auto_fallback" || routing.fallbackEnabled
+            ? sameProviderModelFallback(candidate, triedThisRound, normalized)
+            : null;
+
+        if (fallback) {
+          triedThisRound.add(`${fallback.provider.id}:${fallback.model}`);
+          try {
+            return await attempt(fallback, request, secrets);
+          } catch (fallbackError) {
+            failure =
+              fallbackError instanceof AiError
+                ? fallbackError
+                : normalizeProviderError(fallbackError, secrets);
           }
         }
+
+        if (!isFallbackEligible(failure)) throw failure;
+        failures.push(failure);
       }
     }
 

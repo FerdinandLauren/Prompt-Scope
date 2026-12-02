@@ -14,7 +14,7 @@ export const DEFAULT_ROUTING: Required<Pick<AiRoutingPreference, "mode" | "prefe
 } = {
   mode: "auto_fallback",
   preferredProvider: "auto",
-  fallbackOrder: ["gemini", "vikey", "dattio"],
+  fallbackOrder: ["gemini", "vikey", "dattio", "router9"],
   fallbackEnabled: true,
   manual: null,
 };

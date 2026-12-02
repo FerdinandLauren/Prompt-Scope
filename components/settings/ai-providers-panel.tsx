@@ -98,7 +98,14 @@ export function AiProvidersPanel() {
 
   const mode = config.routing?.mode ?? effective.routing ?? "auto_fallback";
   const preferredProvider = config.routing?.preferredProvider ?? "auto";
-  const fallbackOrder = config.routing?.fallbackOrder ?? DEFAULT_ROUTING.fallbackOrder;
+  // A stored order can predate a newly added provider, so append any provider
+  // it does not mention. This keeps the new provider reorderable instead of
+  // hiding it from users who saved settings earlier.
+  const storedFallbackOrder = config.routing?.fallbackOrder ?? DEFAULT_ROUTING.fallbackOrder;
+  const fallbackOrder = [
+    ...storedFallbackOrder,
+    ...PROVIDER_IDS.filter((provider) => !storedFallbackOrder.includes(provider)),
+  ];
   const fallbackEnabled = config.routing?.fallbackEnabled ?? DEFAULT_ROUTING.fallbackEnabled;
   const manual = config.routing?.manual ?? null;
 

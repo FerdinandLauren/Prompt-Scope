@@ -6,6 +6,7 @@ import type { GeneratedText, TokenUsage } from "@/lib/ai/structured";
 import { AiError, normalizeProviderError } from "@/lib/ai/errors";
 import { runStructuredAttempt } from "@/lib/ai/structured";
 import { toOpenAiJsonSchema } from "@/lib/ai/schemas";
+import { ROUTER9_FREE_MODEL_PREFIX } from "@/lib/ai/providers/meta";
 import type { ResolvedProvider } from "@/lib/ai/providers/config";
 
 const DEFAULT_TIMEOUT_MS = 90_000;
@@ -319,18 +320,38 @@ async function listModels(provider: ResolvedProvider, timeoutMs: number): Promis
     });
   }
 
+  type ModelEntry = {
+    id: string;
+    context_window?: number;
+    context_length?: number;
+    max_completion_tokens?: number;
+    max_output_tokens?: number;
+    capabilities?: { contextWindow?: number; maxOutput?: number };
+  };
+
+  const positive = (value: unknown): number | null =>
+    typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+
   return data
-    .filter((entry): entry is { id: string; context_window?: number } =>
+    .filter((entry): entry is ModelEntry =>
       Boolean(entry && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string"),
+    )
+    // 9Router lists every connected provider in one catalogue. Only its `oc/`
+    // namespace is free, so a paid id must never reach the picker.
+    .filter(
+      (entry) => provider.id !== "router9" || entry.id.startsWith(ROUTER9_FREE_MODEL_PREFIX),
     )
     .map((entry) => ({
       id: entry.id,
       label: entry.id,
       contextWindow:
-        typeof entry.context_window === "number" && entry.context_window > 0
-          ? entry.context_window
-          : null,
-      maxOutputTokens: null,
+        positive(entry.capabilities?.contextWindow) ??
+        positive(entry.context_window) ??
+        positive(entry.context_length),
+      maxOutputTokens:
+        positive(entry.capabilities?.maxOutput) ??
+        positive(entry.max_completion_tokens) ??
+        positive(entry.max_output_tokens),
       complexity: ["simple", "medium", "high"] as AiModelSummary["complexity"],
       source: "discovered" as const,
     }));
@@ -376,7 +397,9 @@ async function verify(
         { role: "user", content: "Reply with the single word: ok" },
       ],
       temperature: 0,
-      max_tokens: 96,
+      // Reasoning free models spend tokens before answering, so a 9Router
+      // verification gets a realistic budget instead of an empty completion.
+      max_tokens: call.provider.id === "router9" ? 512 : 96,
       stream: false,
     },
     GENERATE_TIMEOUT_MS,

@@ -111,6 +111,7 @@ export async function verifyConnection(
       process.env.GEMINI_API_KEY,
       process.env.VIKEY_API_KEY,
       process.env.DATTIO_API_KEY,
+      process.env.ROUTER9_API_KEY,
     ]);
 
     recordProviderFailure(

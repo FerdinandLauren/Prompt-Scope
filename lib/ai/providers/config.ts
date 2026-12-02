@@ -14,6 +14,10 @@ import {
   GEMINI_DEFAULT_MODEL,
   PROVIDER_META,
   PROVIDER_ORDER,
+  ROUTER9_DEFAULT_BASE_URL,
+  ROUTER9_DEFAULT_MODEL,
+  ROUTER9_DOCUMENTED_MODELS,
+  ROUTER9_FREE_MODEL_PREFIX,
   VIKEY_DEFAULT_BASE_URL,
   VIKEY_DEFAULT_MODEL,
   VIKEY_DOCUMENTED_MODELS,
@@ -26,6 +30,7 @@ const providerKeysSchema = z.object({
   gemini: z.string().optional(),
   vikey: z.string().optional(),
   dattio: z.string().optional(),
+  router9: z.string().optional(),
 });
 
 export type AiRequestContext = {
@@ -161,6 +166,43 @@ function vikeyModels(configuredModel: string): AiModelSummary[] {
   ];
 }
 
+/**
+ * 9Router's catalogue includes paid providers. Only the free `oc/` namespace is
+ * ever used, so a stale preference, an old environment value or a crafted
+ * header cannot quietly move traffic onto a paid model.
+ */
+function router9Model(configuredModel: string): string {
+  return configuredModel.startsWith(ROUTER9_FREE_MODEL_PREFIX)
+    ? configuredModel
+    : ROUTER9_DEFAULT_MODEL;
+}
+
+/**
+ * The configured model first, then the verified free models. The order matters:
+ * it is also the order the router uses to replace a model the gateway lists but
+ * cannot serve.
+ */
+function router9Models(configuredModel: string): AiModelSummary[] {
+  const documented = new Map(ROUTER9_DOCUMENTED_MODELS.map((model) => [model.id, model]));
+  const ids = [
+    configuredModel,
+    ...ROUTER9_DOCUMENTED_MODELS.map((model) => model.id),
+  ].filter(Boolean);
+
+  return [...new Set(ids)].map((id) => {
+    const known = documented.get(id);
+    if (known) return { ...known };
+    return {
+      id,
+      label: id,
+      contextWindow: null,
+      maxOutputTokens: null,
+      complexity: ["simple", "medium", "high"] as AiModelSummary["complexity"],
+      source: "configured" as const,
+    };
+  });
+}
+
 export function resolveProviders(context: AiRequestContext): ResolvedProvider[] {
   return PROVIDER_ORDER.map((id) => {
     const meta = PROVIDER_META[id];
@@ -172,7 +214,9 @@ export function resolveProviders(context: AiRequestContext): ResolvedProvider[] 
         ? env("GEMINI_API_KEY")
         : id === "vikey"
           ? env("VIKEY_API_KEY")
-          : env("DATTIO_API_KEY");
+          : id === "router9"
+            ? env("ROUTER9_API_KEY")
+            : env("DATTIO_API_KEY");
 
     const key = isUsableApiKey(browserKey) ? browserKey.trim() : isUsableApiKey(envKey) ? envKey : undefined;
     const keySource: KeySource = isUsableApiKey(browserKey)
@@ -186,14 +230,18 @@ export function resolveProviders(context: AiRequestContext): ResolvedProvider[] 
         ? preference?.model || env("GEMINI_MODEL") || GEMINI_DEFAULT_MODEL
         : id === "vikey"
           ? preference?.model || env("VIKEY_MODEL") || VIKEY_DEFAULT_MODEL
-          : preference?.model || env("DATTIO_MODEL") || "";
+          : id === "router9"
+            ? router9Model(preference?.model || env("ROUTER9_MODEL") || ROUTER9_DEFAULT_MODEL)
+            : preference?.model || env("DATTIO_MODEL") || "";
 
     const configuredBaseUrl =
       id === "gemini"
         ? null
         : id === "vikey"
           ? preference?.baseUrl || env("VIKEY_BASE_URL") || VIKEY_DEFAULT_BASE_URL
-          : preference?.baseUrl || env("DATTIO_BASE_URL") || null;
+          : id === "router9"
+            ? preference?.baseUrl || env("ROUTER9_BASE_URL") || ROUTER9_DEFAULT_BASE_URL
+            : preference?.baseUrl || env("DATTIO_BASE_URL") || null;
 
     let baseUrl: string | null = null;
     let configError: string | null = null;
@@ -211,18 +259,20 @@ export function resolveProviders(context: AiRequestContext): ResolvedProvider[] 
         ? geminiModels(configuredModel)
         : id === "vikey"
           ? vikeyModels(configuredModel)
-          : configuredModel
-            ? [
-                {
-                  id: configuredModel,
-                  label: configuredModel,
-                  contextWindow: null,
-                  maxOutputTokens: null,
-                  complexity: ["simple", "medium", "high"] as AiModelSummary["complexity"],
-                  source: "configured" as const,
-                },
-              ]
-            : [];
+          : id === "router9"
+            ? router9Models(configuredModel)
+            : configuredModel
+              ? [
+                  {
+                    id: configuredModel,
+                    label: configuredModel,
+                    contextWindow: null,
+                    maxOutputTokens: null,
+                    complexity: ["simple", "medium", "high"] as AiModelSummary["complexity"],
+                    source: "configured" as const,
+                  },
+                ]
+              : [];
 
     return {
       meta,

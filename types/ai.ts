@@ -3,7 +3,7 @@
  * it must never contain provider keys or server-only code.
  */
 
-export const PROVIDER_IDS = ["gemini", "vikey", "dattio"] as const;
+export const PROVIDER_IDS = ["gemini", "vikey", "dattio", "router9"] as const;
 
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
