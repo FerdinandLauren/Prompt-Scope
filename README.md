@@ -108,7 +108,7 @@ is remembered per browser.
 | Language | TypeScript (strict) |
 | Styling | Tailwind CSS 4 with CSS custom-property tokens |
 | Charts | Recharts (radar) |
-| AI | `@google/genai` for Gemini, plus an OpenAI-compatible HTTP adapter for Vikey (verified) and Dattio (opt-in, unverified) |
+| AI | `@google/genai` for Gemini, plus an OpenAI-compatible HTTP adapter for Vikey (verified), Dattio (opt-in, unverified) and 9Router (local, free `oc/` models) |
 | Validation | Zod (request bodies, AI responses, shared with the client form) |
 | Testing | Vitest, plus Puppeteer harnesses for the guided flow, keyboard, motion and screenshots |
 | Storage | Browser `localStorage` / `sessionStorage` |
@@ -118,9 +118,9 @@ A full walkthrough is in [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 ## Live AI Mode, Demo Mode and Draft fallback
 
 - **Live AI Mode** activates when at least one provider key is usable. Discovery, generation, analysis
-  and improvement go through server-side route handlers to **Gemini**, **Vikey**, or an **OpenAI-compatible
-  Dattio** endpoint you configure. Keys come from the environment by default; you can also save a key per
-  provider in **Settings**.
+  and improvement go through server-side route handlers to **Gemini**, **Vikey**, **9Router**, or an
+  **OpenAI-compatible Dattio** endpoint you configure. Keys come from the environment by default; you can
+  also save a key per provider in **Settings**.
 - **Routing** is chosen in Settings:
   - **Manual** — a single configured provider and model.
   - **Automatic** — the best available provider for the task; it does not switch mid-task.
@@ -187,9 +187,14 @@ DATTIO_API_KEY=
 DATTIO_BASE_URL=
 DATTIO_MODEL=
 
+# 9Router — local OpenAI-compatible gateway, free oc/ models only
+ROUTER9_API_KEY=
+ROUTER9_BASE_URL=http://localhost:20128/v1
+ROUTER9_MODEL=oc/deepseek-v4.1-flash-free
+
 # Routing (Settings overrides these)
 AI_ROUTING_MODE=auto_fallback
-AI_PROVIDER_ORDER=gemini,vikey,dattio
+AI_PROVIDER_ORDER=gemini,vikey,dattio,router9
 AI_PREFERRED_PROVIDER=auto
 AI_FALLBACK_ENABLED=true
 
@@ -200,6 +205,19 @@ AI_RATE_LIMIT_WINDOW_MS=60000
 
 `.env.local` is git-ignored. Never commit a real key. See
 [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) for the full variable reference.
+
+#### 9Router free models
+
+[9Router](https://github.com/decolua/9router) is a local router that exposes many providers behind one
+OpenAI-compatible endpoint at `http://localhost:20128/v1`. Its **OpenCode Free** models live under the
+`oc/` namespace and cost nothing to use. Start it with `npm install -g 9router && 9router`, connect
+**OpenCode Free** in the dashboard, then copy the gateway key into `ROUTER9_API_KEY`.
+
+Only `oc/` ids are offered: dynamic discovery filters every other id out, and the router only replaces an
+unavailable free model with another free model. A paid model is never selected automatically. The default
+is `oc/deepseek-v4.1-flash-free`; `GET /api/ai/models` returns the live free list. If 9Router is down, the
+request fails with a clear provider error and the rest of the app keeps working. Full setup, verified ids
+and troubleshooting: [`docs/9ROUTER.md`](./docs/9ROUTER.md).
 
 ### Using a key from the interface
 

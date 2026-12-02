@@ -63,7 +63,7 @@ own AI routes, where it is used for that request alone.
 
 ## 3. AI integration
 
-**Providers.** Three adapters sit behind one interface (`AiProviderAdapter` in
+**Providers.** Four adapters sit behind one interface (`AiProviderAdapter` in
 `lib/ai/providers/adapter.ts`):
 
 | Provider | Transport | Structured output | Verification | Status in this repo |
@@ -71,12 +71,13 @@ own AI routes, where it is used for that request alone.
 | Google Gemini | `@google/genai` | Native `responseJsonSchema` | Model metadata probe + tiny generation | Preserved from the original integration; verified docs. |
 | Vikey | OpenAI-compatible HTTP (`/chat/completions`, `/models`) | `response_format: json_schema`, retried once without it if a model rejects it | `GET /models` + tiny generation | Verified against official docs at https://docs.vikey.ai. Live calls need a real key. |
 | Dattio | OpenAI-compatible HTTP | Same adapter as Vikey | Same adapter | **Opt-in and unverified**: no official public API documentation could be found, so no endpoint or model is defaulted. Both must be supplied by the operator. |
+| 9Router | OpenAI-compatible HTTP (`/chat/completions`, `/models`) | `response_format: json_schema`, retried once without it if a model rejects it | `GET /models` + tiny generation | **Local gateway, verified live.** Only the free `oc/` namespace is listed or selected; a listed-but-unavailable free model is replaced by another free model, never a paid one. |
 
 **Key resolution.** `lib/ai/providers/config.ts` resolves configuration for each request:
 
 1. a provider key supplied in `x-promptscope-provider-keys` (non-Gemini providers) or the legacy
    `x-promptscope-api-key` header (Gemini);
-2. the server environment (`GEMINI_API_KEY`, `VIKEY_API_KEY`, `DATTIO_API_KEY`);
+2. the server environment (`GEMINI_API_KEY`, `VIKEY_API_KEY`, `DATTIO_API_KEY`, `ROUTER9_API_KEY`);
 3. no key for that provider, which makes it unavailable for this request.
 
 Non-secret preferences (enable/disable, model, base URL, routing) travel in `x-promptscope-ai-config`
@@ -226,8 +227,8 @@ Two multi-provider preference keys:
 
 - `promptscope.ai.providers.v1` — non-secret provider preferences (enabled flag, model, base URL) and
   routing (mode, preferred provider, fallback order, fallback flag). Sanitised on read.
-- `promptscope.providerKey.{gemini,vikey,dattio}.session` and
-  `promptscope.providerKey.{...}.device.v1` — per-provider keys. Gemini delegates to the legacy keys
+- `promptscope.providerKey.{gemini,vikey,dattio,router9}.session` and
+  `promptscope.providerKey.{...}.device.v1` - per-provider keys. Gemini delegates to the legacy keys
   above so existing saved keys keep working; the others default to session storage and move to device
   storage only after explicit opt-in. Keys are never written to the preference key and never logged.
 
@@ -273,6 +274,9 @@ duplicate session. The handoff is read through `useSyncExternalStore` with a ser
   observed traffic, not billing; token counts appear only when a provider reports them.
 - Dattio is available only as an unverified, opt-in OpenAI-compatible adapter. PromptScope does not
   invent an endpoint, model, parameter set or auth format for it.
+- 9Router is reached through the same OpenAI-compatible adapter. Discovery filters its catalogue to the
+  free `oc/` namespace, and model-level fallback only ever picks another `oc/` model, so a paid provider
+  cannot be selected by a stale preference, a crafted header or a model list change.
 - Live Gemini calls can take 30–90 seconds and may return provider 429/504; the UI falls back to demo
   discovery or a local draft with an explicit label.
 - Demo Mode's reasoning is rule-based; its interview is scripted from a seeded bank and it is honest

@@ -37,8 +37,11 @@ All four must pass. The build output should list the six `ƒ` API routes (`disco
    | `DATTIO_API_KEY` | key from Dattio | optional, unverified |
    | `DATTIO_BASE_URL` | your Dattio OpenAI-compatible base URL | required for Dattio |
    | `DATTIO_MODEL` | model from your Dattio account | required for Dattio |
+   | `ROUTER9_API_KEY` | key from the 9Router dashboard | optional, local/self-hosted only |
+   | `ROUTER9_BASE_URL` | 9Router OpenAI-compatible base URL | optional, default `http://localhost:20128/v1` |
+   | `ROUTER9_MODEL` | free `oc/` model id | optional, default `oc/deepseek-v4.1-flash-free` |
    | `AI_ROUTING_MODE` | `manual`, `auto` or `auto_fallback` | optional, default `auto_fallback` |
-   | `AI_PROVIDER_ORDER` | comma-separated provider ids | optional, default `gemini,vikey,dattio` |
+   | `AI_PROVIDER_ORDER` | comma-separated provider ids | optional, default `gemini,vikey,dattio,router9` |
    | `AI_RATE_LIMIT_MAX` | requests per window per IP | optional, default `12` |
    | `AI_RATE_LIMIT_WINDOW_MS` | window length in ms | optional, default `60000` |
 
@@ -76,8 +79,11 @@ keys on `x-forwarded-for` / `x-real-ip`.
 | `DATTIO_API_KEY` | Enables the opt-in Dattio adapter. | unset |
 | `DATTIO_BASE_URL` | Required for Dattio; no endpoint is guessed because no official docs were verifiable. | unset |
 | `DATTIO_MODEL` | Required for Dattio; use a model from your account. | unset |
+| `ROUTER9_API_KEY` | Enables the local 9Router gateway. Leave empty to keep it disabled. | unset |
+| `ROUTER9_BASE_URL` | 9Router base URL. Plain HTTP is accepted only for localhost; a remote gateway must use https. | `http://localhost:20128/v1` |
+| `ROUTER9_MODEL` | Default free `oc/` model. Paid ids are never selected automatically. | `oc/deepseek-v4.1-flash-free` |
 | `AI_ROUTING_MODE` | `manual`, `auto` or `auto_fallback`. Settings overrides it per browser. | `auto_fallback` |
-| `AI_PROVIDER_ORDER` | Comma-separated automatic/fallback order (`gemini`, `vikey`, `dattio`). | `gemini,vikey,dattio` |
+| `AI_PROVIDER_ORDER` | Comma-separated automatic/fallback order (`gemini`, `vikey`, `dattio`, `router9`). | `gemini,vikey,dattio,router9` |
 | `AI_PREFERRED_PROVIDER` | `auto` or a provider id. | `auto` |
 | `AI_FALLBACK_ENABLED` | `true` or `false`; whether a transient failure may switch providers. | `true` |
 | `AI_MANUAL_PROVIDER` | Provider id for manual mode. | unset |
@@ -103,6 +109,10 @@ panel; the environment configuration continues to work normally.
   not billing. Token totals appear only when a provider reports them.
 - Dattio has no verifiable public API documentation. Its adapter is opt-in and requires both
   `DATTIO_BASE_URL` and `DATTIO_MODEL`; without them the provider stays unavailable rather than guessing.
+- 9Router is a local gateway: `localhost` is reachable from a developer machine but not from a hosted
+  deployment. Only connect it on a host that runs 9Router alongside the app. Free-model availability
+  changes, so `POST /api/ai/models` is the live source of truth; see
+  [`9ROUTER.md`](./9ROUTER.md).
 - Provider errors are logged server-side with their raw detail and returned to the browser as a safe
   message plus a code, so a provider incident does not require reading the application logs to
   explain the state to a user.
