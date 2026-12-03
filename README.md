@@ -134,6 +134,12 @@ A full walkthrough is in [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 - **Draft fallback** happens when Live generation fails mid-flow. PromptScope composes a local draft prompt
   and labels it **Local draft — not an AI response**, so a failure never looks like model output.
 
+Structured tasks (analysis, generation, improvement) ask for a JSON schema where the provider supports it.
+Vikey answers a rejected `response_format` with a generic `400 Invalid request.` that names no field, so the
+adapter retries once without the parameter, moves the JSON requirement into the system instruction, and still
+validates the result with Zod. The decision is remembered per model only when it is proven — an explicit
+rejection, or a generic one whose retry succeeded.
+
 Both modes use the same rubric, the same schema and the same interface. Two prompts evaluated in the same
 mode are always comparable.
 
@@ -354,9 +360,12 @@ docs all read from it.
   30–90 seconds and can fail; the UI falls back with an explicit label.
 - Provider health and usage are per server process and reset on restart. Tokens are shown only when a
   provider reports them; they are not estimated.
-- Vikey was implemented against its published documentation but has not been exercised with a real key
-  here. Dattio publishes no verifiable API documentation, so it is opt-in, unverified, and requires a
-  base URL and model from your account.
+- Vikey was implemented against its published documentation and has since been exercised with a real key:
+  key validation, model listing and verification succeed. Its gateway rejects `response_format` with a
+  generic 400 on some models, which the adapter now handles by retrying without the parameter. A live
+  end-to-end Analyze on Vikey is still unconfirmed, so the fix is proven against a mock gateway and the
+  test suite rather than against the live account. Dattio publishes no verifiable API documentation, so it
+  is opt-in, unverified, and requires a base URL and model from your account.
 - Prompt text sent to the analyzer is capped at 40,000 characters.
 
 ## Roadmap
