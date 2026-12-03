@@ -52,6 +52,11 @@ type StructuredAttemptInput<T> = {
  * allowed when the first answer is not valid JSON or does not satisfy the
  * schema. Missing values are never invented: an unrepairable answer becomes an
  * explicit error.
+ *
+ * Every failure carries a `detail` for the server log that names the concrete
+ * reason — an issue path, a parse failure, an empty body — without copying the
+ * prompt or the model's text into the log. Without it a validation failure is
+ * indistinguishable from a truncation or an empty answer.
  */
 export async function runStructuredAttempt<T>({
   userPrompt,
@@ -65,18 +70,21 @@ export async function runStructuredAttempt<T>({
     const text = response.text;
 
     if (!text || !text.trim()) {
-      throw new AiError("invalid_response", `${label}: the provider returned an empty response.`);
+      throw new AiError("invalid_response", `${label}: the provider returned an empty response.`, {
+        retryable: false,
+        detail: `empty content (${response.usage ? "usage reported" : "no usage reported"}); finish_reason was not "length"`,
+      });
     }
 
-    const parsed = (() => {
-      try {
-        return { ok: true as const, value: schema.safeParse(extractJson(text)) };
-      } catch {
-        return { ok: false as const, value: null };
-      }
-    })();
+    let parsedValue: unknown;
+    let parseError: string | null = null;
+    try {
+      parsedValue = extractJson(text);
+    } catch (error) {
+      parseError = error instanceof Error ? error.message : "unparseable JSON";
+    }
 
-    if (!parsed.ok) {
+    if (parseError !== null) {
       if (!isRetry) {
         return attempt(
           `${prompt}
@@ -85,23 +93,35 @@ Your previous response was not valid JSON. Return only the complete JSON object 
           true,
         );
       }
+      const firstChar = text.trimStart().slice(0, 1);
+      const shape =
+        firstChar === "{"
+          ? "starts with an object"
+          : firstChar === "["
+            ? "starts with an array"
+            : firstChar === "`"
+              ? "starts with a code fence"
+              : "starts with prose";
       throw new AiError("invalid_response", `${label}: the provider response was not valid JSON.`, {
         retryable: false,
+        detail: `${parseError}; ${text.length} characters; ${shape}`,
+        safeMessage:
+          "The model did not return JSON twice in a row. Nothing was saved. Try again, or pick another model in Settings.",
       });
     }
 
-    const validation = parsed.value!;
+    const validation = schema.safeParse(parsedValue);
     const customIssue = validation.success ? validate?.(validation.data) ?? null : null;
 
     if (!validation.success || customIssue) {
-      if (!isRetry) {
-        const issues = validation.success
-          ? customIssue
-          : validation.error.issues
-              .slice(0, 6)
-              .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
-              .join("; ");
+      const issues = validation.success
+        ? customIssue
+        : validation.error.issues
+            .slice(0, 6)
+            .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
+            .join("; ");
 
+      if (!isRetry) {
         return attempt(
           `${prompt}
 
@@ -114,7 +134,12 @@ ${issues}`,
       throw new AiError(
         "invalid_response",
         `${label}: the provider response could not be validated.`,
-        { retryable: false },
+        {
+          retryable: false,
+          detail: `rejected twice: ${issues}`,
+          safeMessage:
+            "The model returned a response the application could not validate, twice. Nothing was saved. Try again, or pick another model in Settings.",
+        },
       );
     }
 

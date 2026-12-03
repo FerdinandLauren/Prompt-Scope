@@ -390,6 +390,72 @@ describe("openai-compatible adapter", () => {
     });
   });
 
+  it("raises the output budget once when a model returns no answer", async () => {
+    // Vikey answered Analyze with HTTP 200 and finish_reason "length" while
+    // spending everything on reasoning. One escalation is cheaper than a
+    // failed request whose tokens were already spent.
+    let calls = 0;
+    const mock = fetchMock(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return jsonResponse({
+          choices: [
+            {
+              message: { content: "", reasoning_content: "x".repeat(100) },
+              finish_reason: "length",
+            },
+          ],
+          usage: { prompt_tokens: 2_100, completion_tokens: 4_096, total_tokens: 6_196 },
+        });
+      }
+      return completion(JSON.stringify({ ok: true, note: "escalated" }));
+    });
+
+    const result = await openAiCompatibleAdapter.generateStructured(
+      call({ label: "analyze", maxOutputTokens: 4_096 }),
+      schema,
+    );
+
+    expect(result.data).toEqual({ ok: true, note: "escalated" });
+    const first = JSON.parse((mock.mock.calls[0]![1] as RequestInit).body as string);
+    const second = JSON.parse((mock.mock.calls[1]![1] as RequestInit).body as string);
+    expect(first.max_tokens).toBe(4_096);
+    expect(second.max_tokens).toBe(16_384);
+  });
+
+  it("escalates only once, then reports the failure", async () => {
+    const mock = fetchMock(async () =>
+      jsonResponse({
+        choices: [{ message: { content: "" }, finish_reason: "length" }],
+        usage: { prompt_tokens: 100, completion_tokens: 4_096, total_tokens: 4_196 },
+      }),
+    );
+
+    await expect(
+      openAiCompatibleAdapter.generateStructured(call({ label: "analyze" }), schema),
+    ).rejects.toMatchObject({ code: "invalid_response" });
+
+    expect(mock).toHaveBeenCalledTimes(2);
+    const budgets = mock.mock.calls.map(
+      (entry) => JSON.parse((entry[1] as RequestInit).body as string).max_tokens as number,
+    );
+    expect(budgets[1]).toBeGreaterThan(budgets[0]!);
+  });
+
+  it("does not spend an extra call when the answer is merely malformed", async () => {
+    const mock = fetchMock(async () => completion("not json at all"));
+
+    await expect(
+      openAiCompatibleAdapter.generateStructured(call({ label: "analyze" }), schema),
+    ).rejects.toMatchObject({ code: "invalid_response" });
+
+    expect(mock).toHaveBeenCalledTimes(2);
+    const budgets = mock.mock.calls.map(
+      (entry) => JSON.parse((entry[1] as RequestInit).body as string).max_tokens as number,
+    );
+    expect(new Set(budgets).size).toBe(1);
+  });
+
   it("aborts at the caller's timeout instead of a fixed default", async () => {
     vi.useFakeTimers();
     vi.stubGlobal(

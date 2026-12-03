@@ -100,7 +100,11 @@ async function fetchWithTimeout(
 
 type ChatPayload = {
   choices?: Array<{
-    message?: { content?: string | Array<{ type?: string; text?: string }> };
+    message?: {
+      content?: string | Array<{ type?: string; text?: string }>;
+      reasoning_content?: string;
+      reasoning?: string;
+    };
     delta?: { content?: string };
     finish_reason?: string;
   }>;
@@ -121,6 +125,35 @@ function textFrom(payload: ChatPayload): string {
       .join("");
   }
   return "";
+}
+
+/**
+ * A reasoning model on a budget it cannot fit answers by spending every token
+ * on hidden reasoning and returning no visible content. That is a different
+ * failure from a malformed answer, but the browser used to see the same
+ * "could not validate" message, so both the log detail and the user message
+ * now name what actually happened.
+ */
+function emptyResponseDetail(payload: ChatPayload): string {
+  const choice = payload.choices?.[0];
+  const message = choice?.message;
+  const hidden = message?.reasoning_content ?? message?.reasoning ?? "";
+  const parts = [
+    `finish_reason=${choice?.finish_reason ?? "missing"}`,
+    `completion_tokens=${payload.usage?.completion_tokens ?? "unreported"}`,
+  ];
+  if (hidden) parts.push(`reasoning_content=${hidden.length} characters, no visible answer`);
+  return parts.join("; ");
+}
+
+function emptyResponseError(call: AdapterCall, payload: ChatPayload): AiError {
+  return new AiError("invalid_response", `${call.label}: the provider returned an empty response.`, {
+    retryable: false,
+    detail: emptyResponseDetail(payload),
+    usage: usageFrom(payload),
+    safeMessage:
+      "The model returned no answer. It may have spent its whole output budget on hidden reasoning, or it declined the task. Nothing was saved — try again, or pick another model in Settings.",
+  });
 }
 
 function usageFrom(payload: ChatPayload): TokenUsage | undefined {
@@ -242,13 +275,42 @@ function outputBudget(
   return Math.min(ROUTER9_MAX_OUTPUT_TOKENS, Math.max(maxTokens * 2, floor));
 }
 
+/**
+ * When a provider's budget is spent before an answer appears, one escalation
+ * is worth paying for: the alternative is a failed request whose tokens were
+ * already spent. Vikey bills a pre-authorisation from `max_tokens`, so a large
+ * blanket budget risks a 402 on a small balance; starting lean and escalating
+ * only after proof keeps the common case cheap.
+ */
+const REASONING_ESCALATION_FLOOR = 16_384;
+const REASONING_ESCALATION_CEILING = 32_768;
+
+function escalatedBudget(requested: number): number {
+  return Math.min(
+    REASONING_ESCALATION_CEILING,
+    Math.max(requested * 3, REASONING_ESCALATION_FLOOR),
+  );
+}
+
+function isBudgetExhausted(error: unknown): boolean {
+  if (!(error instanceof AiError) || error.code !== "invalid_response") return false;
+  const text = `${error.message} ${error.detail ?? ""}`;
+  return /truncated|empty response|max_tokens|finish_reason=length|output budget/i.test(text);
+}
+
 async function chat(
   call: AdapterCall,
   prompt: string,
   schemaBody?: Record<string, unknown>,
+  budget?: number,
 ): Promise<ChatPayload> {
   const body = {
-    ...baseBody(call, prompt, call.temperature, outputBudget(call, call.maxOutputTokens)),
+    ...baseBody(
+      call,
+      prompt,
+      call.temperature,
+      budget ?? outputBudget(call, call.maxOutputTokens),
+    ),
     ...schemaBody,
   };
   const key = schemaKey(call.provider, call.model);
@@ -318,11 +380,9 @@ async function chat(
 
 async function generateText(call: AdapterCall): Promise<GeneratedText> {
   const payload = await chat(call, call.userPrompt);
-  const text = textFrom(payload);
-  if (!text.trim()) {
-    throw new AiError("invalid_response", `${call.label}: the provider returned an empty response.`);
-  }
   assertComplete(payload, call.label);
+  const text = textFrom(payload);
+  if (!text.trim()) throw emptyResponseError(call, payload);
   return { text, usage: usageFrom(payload) };
 }
 
@@ -332,14 +392,13 @@ async function generateStructured<T>(
   validate?: (data: T) => string | null,
 ) {
   const jsonSchema = toOpenAiJsonSchema(schema);
+  let escalated = false;
 
-  return runStructuredAttempt<T>({
-    userPrompt: call.userPrompt,
-    schema,
-    label: call.label,
-    validate,
-    generate: async (prompt) => {
-      const payload = await chat(call, prompt, {
+  const request = async (prompt: string, budget?: number) => {
+    const payload = await chat(
+      call,
+      prompt,
+      {
         response_format: {
           type: "json_schema",
           json_schema: {
@@ -347,9 +406,32 @@ async function generateStructured<T>(
             schema: jsonSchema,
           },
         },
-      });
-      assertComplete(payload, call.label);
-      return { text: textFrom(payload), usage: usageFrom(payload) };
+      },
+      budget,
+    );
+    assertComplete(payload, call.label);
+    const text = textFrom(payload);
+    if (!text.trim()) throw emptyResponseError(call, payload);
+    return { text, usage: usageFrom(payload) };
+  };
+
+  return runStructuredAttempt<T>({
+    userPrompt: call.userPrompt,
+    schema,
+    label: call.label,
+    validate,
+    generate: async (prompt) => {
+      try {
+        return await request(prompt);
+      } catch (error) {
+        if (escalated || !isBudgetExhausted(error)) throw error;
+        escalated = true;
+        const budget = escalatedBudget(call.maxOutputTokens);
+        console.warn(
+          `[promptscope] retrying ${call.label} on ${call.provider.id}/${call.model} with ${budget} output tokens after running out at ${call.maxOutputTokens}`,
+        );
+        return request(prompt, budget);
+      }
     },
   });
 }

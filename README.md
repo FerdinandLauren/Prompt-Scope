@@ -140,6 +140,13 @@ adapter retries once without the parameter, moves the JSON requirement into the 
 validates the result with Zod. The decision is remembered per model only when it is proven — an explicit
 rejection, or a generic one whose retry succeeded.
 
+Reasoning models can also spend the whole output budget before writing an answer. When a structured call
+returns empty content or stops at `max_tokens`, the adapter raises the budget once (3× the requested value,
+at least 16,384, at most 32,768) instead of failing a request whose tokens were already spent. Every
+validation failure also records a server-side detail — the failing field path, the shape of a non-JSON
+answer, or the `finish_reason` of an empty one — so a log line explains the failure without copying the
+prompt or the model's text.
+
 Both modes use the same rubric, the same schema and the same interface. Two prompts evaluated in the same
 mode are always comparable.
 
