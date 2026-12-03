@@ -142,7 +142,7 @@ function assertComplete(payload: ChatPayload, label: string) {
       retryable: false,
       detail: "The provider stopped at max_tokens before the response was complete.",
       safeMessage:
-        "The model ran out of output budget before finishing. Choose a shorter depth or another model, then try again.",
+        "The model used its whole output budget before finishing. Try again, or switch to a different free model.",
     });
   }
   if (reason === "content_filter") {
@@ -212,17 +212,31 @@ function baseBody(
 }
 
 /**
- * 9Router's free models often reason before answering, and the gateway counts
- * those hidden reasoning tokens against `max_tokens`. A budget sized for the
- * visible answer alone truncates the JSON mid-object, so free-tier calls get
- * headroom up to a ceiling the gateway has been observed to accept. The cap is
- * a ceiling, not a target: a model that finishes earlier still stops earlier.
+ * 9Router's free models reason before answering, and the gateway counts those
+ * hidden reasoning tokens against `max_tokens`. A budget sized for the visible
+ * answer alone truncates the JSON mid-object: `oc/big-pickle` spent all 8192
+ * tokens on reasoning for a long analysis and returned no content at all, and
+ * `oc/nemotron-3.5-lightning-free` still ran out at 16384 because its visible
+ * JSON alone was ~7000 tokens.
+ *
+ * Long-form tasks (generate, analyze, improve) therefore get a 24576-token
+ * budget — enough for a verbose model plus its reasoning — capped at 32768,
+ * which the gateway accepts. Short tasks keep a doubled budget. The budget is
+ * a ceiling, not a target: a model that finishes sooner still stops sooner.
  */
-const ROUTER9_MAX_OUTPUT_TOKENS = 8_192;
+const ROUTER9_MAX_OUTPUT_TOKENS = 32_768;
+const ROUTER9_LONG_FORM_MIN_OUTPUT_TOKENS = 24_576;
+const ROUTER9_LONG_FORM_LABELS = new Set(["generate", "analyze", "improve"]);
 
-function outputBudget(call: Pick<AdapterCall, "provider">, maxTokens: number): number {
+function outputBudget(
+  call: Pick<AdapterCall, "provider" | "label">,
+  maxTokens: number,
+): number {
   if (call.provider.id !== "router9") return maxTokens;
-  return Math.min(ROUTER9_MAX_OUTPUT_TOKENS, Math.max(maxTokens, maxTokens * 2));
+  const floor = ROUTER9_LONG_FORM_LABELS.has(call.label)
+    ? ROUTER9_LONG_FORM_MIN_OUTPUT_TOKENS
+    : 0;
+  return Math.min(ROUTER9_MAX_OUTPUT_TOKENS, Math.max(maxTokens * 2, floor));
 }
 
 async function chat(

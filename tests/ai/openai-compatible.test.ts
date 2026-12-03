@@ -227,13 +227,33 @@ describe("openai-compatible adapter", () => {
     const mock = fetchMock(async () => completion(JSON.stringify({ ok: true, note: "ready" })));
 
     await openAiCompatibleAdapter.generateStructured(
-      call({ provider: router9, model: router9.model, maxOutputTokens: 4_096 }),
+      call({ provider: router9, model: router9.model, maxOutputTokens: 4_096, label: "verify" }),
       schema,
     );
 
     const body = JSON.parse((mock.mock.calls[0]![1] as RequestInit).body as string);
     // 4096 is enough for the visible answer but not for reasoning + answer.
     expect(body.max_tokens).toBe(8_192);
+  });
+
+  it("gives long-form 9Router tasks a floor for reasoning tokens", async () => {
+    const router9 = provider({
+      id: "router9",
+      meta: PROVIDER_META.router9,
+      model: "oc/big-pickle",
+      baseUrl: "http://localhost:20128/v1",
+      models: [],
+    });
+    const mock = fetchMock(async () => completion(JSON.stringify({ ok: true, note: "ready" })));
+
+    await openAiCompatibleAdapter.generateStructured(
+      call({ provider: router9, model: router9.model, maxOutputTokens: 4_096, label: "analyze" }),
+      schema,
+    );
+
+    const body = JSON.parse((mock.mock.calls[0]![1] as RequestInit).body as string);
+    // oc/big-pickle spent all 8192 tokens on reasoning and returned no JSON.
+    expect(body.max_tokens).toBe(24_576);
   });
 
   it("caps the 9Router headroom at a ceiling the gateway accepts", async () => {
@@ -247,12 +267,17 @@ describe("openai-compatible adapter", () => {
     const mock = fetchMock(async () => completion(JSON.stringify({ ok: true, note: "ready" })));
 
     await openAiCompatibleAdapter.generateStructured(
-      call({ provider: router9, model: router9.model, maxOutputTokens: 6_144 }),
+      call({
+        provider: router9,
+        model: router9.model,
+        maxOutputTokens: 20_000,
+        label: "generate",
+      }),
       schema,
     );
 
     const body = JSON.parse((mock.mock.calls[0]![1] as RequestInit).body as string);
-    expect(body.max_tokens).toBe(8_192);
+    expect(body.max_tokens).toBe(32_768);
   });
 
   it("keeps the caller's budget for providers that bill visible output", async () => {
