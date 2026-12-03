@@ -145,7 +145,7 @@ rest of the app keeps working. Demo Mode is unaffected.
 | `invalid_api_key` | The key is missing or stale. Copy it again from the dashboard and restart. |
 | 404 on `/chat/completions` | `ROUTER9_BASE_URL` points at the dashboard root. Use `http://localhost:20128/v1`. |
 | `invalid_request` with "Model is unavailable" | The gateway lists the model but cannot serve it. The router tries the next free model; pick another `oc/` id if every fallback fails. |
-| `invalid_response` / truncated JSON | The model ran out of output budget. Choose a non-reasoning free model or reduce the task depth. |
+| `invalid_response` / truncated JSON | Free reasoning models spend hidden tokens before answering. The adapter doubles the output budget for 9Router (ceiling 8192) so the visible JSON is not cut off. If it still truncates, choose a shorter depth or a non-reasoning `oc/` model. |
 | `invalid_request` mentioning `response_format` | The model rejects JSON-schema mode; the adapter retries once without it and still validates with Zod. |
 | `rate_limit` | The free tier is rate-limited. The router can switch provider when fallback is enabled; otherwise wait and retry. |
 | No models in the picker | `POST /api/ai/models` failed. The documented free models remain available from the provider's static list. Check the server log for the redacted detail. |

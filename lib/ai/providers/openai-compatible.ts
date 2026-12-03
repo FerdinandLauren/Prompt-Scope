@@ -141,6 +141,8 @@ function assertComplete(payload: ChatPayload, label: string) {
     throw new AiError("invalid_response", `${label}: the provider response was truncated.`, {
       retryable: false,
       detail: "The provider stopped at max_tokens before the response was complete.",
+      safeMessage:
+        "The model ran out of output budget before finishing. Choose a shorter depth or another model, then try again.",
     });
   }
   if (reason === "content_filter") {
@@ -209,12 +211,29 @@ function baseBody(
   };
 }
 
+/**
+ * 9Router's free models often reason before answering, and the gateway counts
+ * those hidden reasoning tokens against `max_tokens`. A budget sized for the
+ * visible answer alone truncates the JSON mid-object, so free-tier calls get
+ * headroom up to a ceiling the gateway has been observed to accept. The cap is
+ * a ceiling, not a target: a model that finishes earlier still stops earlier.
+ */
+const ROUTER9_MAX_OUTPUT_TOKENS = 8_192;
+
+function outputBudget(call: Pick<AdapterCall, "provider">, maxTokens: number): number {
+  if (call.provider.id !== "router9") return maxTokens;
+  return Math.min(ROUTER9_MAX_OUTPUT_TOKENS, Math.max(maxTokens, maxTokens * 2));
+}
+
 async function chat(
   call: AdapterCall,
   prompt: string,
   schemaBody?: Record<string, unknown>,
 ): Promise<ChatPayload> {
-  const body = { ...baseBody(call, prompt, call.temperature, call.maxOutputTokens), ...schemaBody };
+  const body = {
+    ...baseBody(call, prompt, call.temperature, outputBudget(call, call.maxOutputTokens)),
+    ...schemaBody,
+  };
   const key = schemaKey(call.provider, call.model);
 
   if (schemaBody && schemaUnsupported.has(key)) {
@@ -457,7 +476,12 @@ async function* streamText(call: Parameters<NonNullable<AiProviderAdapter["strea
         accept: "text/event-stream",
       },
       body: JSON.stringify({
-        ...baseBody(call, call.userPrompt, call.temperature ?? 0.4, call.maxOutputTokens ?? 4_096),
+        ...baseBody(
+          call,
+          call.userPrompt,
+          call.temperature ?? 0.4,
+          outputBudget(call, call.maxOutputTokens ?? 4_096),
+        ),
         stream: true,
       }),
     },

@@ -215,6 +215,69 @@ describe("openai-compatible adapter", () => {
     expect((error as AiError).code).toBe("invalid_request");
     expect(mock).not.toHaveBeenCalled();
   });
+
+  it("gives 9Router free models headroom for hidden reasoning tokens", async () => {
+    const router9 = provider({
+      id: "router9",
+      meta: PROVIDER_META.router9,
+      model: "oc/deepseek-v4.1-flash-free",
+      baseUrl: "http://localhost:20128/v1",
+      models: [],
+    });
+    const mock = fetchMock(async () => completion(JSON.stringify({ ok: true, note: "ready" })));
+
+    await openAiCompatibleAdapter.generateStructured(
+      call({ provider: router9, model: router9.model, maxOutputTokens: 4_096 }),
+      schema,
+    );
+
+    const body = JSON.parse((mock.mock.calls[0]![1] as RequestInit).body as string);
+    // 4096 is enough for the visible answer but not for reasoning + answer.
+    expect(body.max_tokens).toBe(8_192);
+  });
+
+  it("caps the 9Router headroom at a ceiling the gateway accepts", async () => {
+    const router9 = provider({
+      id: "router9",
+      meta: PROVIDER_META.router9,
+      model: "oc/deepseek-v4.1-flash-free",
+      baseUrl: "http://localhost:20128/v1",
+      models: [],
+    });
+    const mock = fetchMock(async () => completion(JSON.stringify({ ok: true, note: "ready" })));
+
+    await openAiCompatibleAdapter.generateStructured(
+      call({ provider: router9, model: router9.model, maxOutputTokens: 6_144 }),
+      schema,
+    );
+
+    const body = JSON.parse((mock.mock.calls[0]![1] as RequestInit).body as string);
+    expect(body.max_tokens).toBe(8_192);
+  });
+
+  it("keeps the caller's budget for providers that bill visible output", async () => {
+    const mock = fetchMock(async () => completion(JSON.stringify({ ok: true, note: "ready" })));
+
+    await openAiCompatibleAdapter.generateStructured(call(), schema);
+
+    const body = JSON.parse((mock.mock.calls[0]![1] as RequestInit).body as string);
+    expect(body.max_tokens).toBe(512);
+  });
+
+  it("explains a truncated response instead of blaming validation", async () => {
+    fetchMock(async () =>
+      jsonResponse({
+        choices: [{ message: { content: '{"ok": true, "note": "unfin' }, finish_reason: "length" }],
+      }),
+    );
+
+    const error = await openAiCompatibleAdapter
+      .generateStructured(call(), schema)
+      .catch((thrown: unknown) => thrown);
+
+    expect((error as AiError).code).toBe("invalid_response");
+    expect((error as AiError).safeMessage).toMatch(/output budget/i);
+  });
 });
 
 describe("SSE parsing for streaming transport", () => {
