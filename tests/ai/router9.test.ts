@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { callStructured } from "@/lib/ai/provider";
+import { requestTimeoutFor } from "@/lib/ai/router";
 import { resolveProviders, type AiRequestContext, type ResolvedProvider } from "@/lib/ai/providers/config";
 import { openAiCompatibleAdapter } from "@/lib/ai/providers/openai-compatible";
 import { __resetProviderHealthForTests } from "@/lib/ai/providers/health";
@@ -193,6 +194,46 @@ describe("9Router provider", () => {
     ).catch((thrown: unknown) => thrown);
 
     expect((error as { code?: string }).code).toBe("invalid_request");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("allows five minutes for builder and analyzer tasks on 9Router", () => {
+    expect(requestTimeoutFor("router9", "generate")).toBe(300_000);
+    expect(requestTimeoutFor("router9", "improve")).toBe(300_000);
+    expect(requestTimeoutFor("router9", "analyze")).toBe(300_000);
+    // Short tasks keep the original ceiling.
+    expect(requestTimeoutFor("router9", "discover")).toBe(90_000);
+    expect(requestTimeoutFor("router9", "verify")).toBe(90_000);
+    // Other providers are unchanged.
+    expect(requestTimeoutFor("vikey", "generate")).toBe(90_000);
+    expect(requestTimeoutFor("gemini", "analyze")).toBe(90_000);
+  });
+
+  it("does not start a second five-minute round after a 9Router timeout", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const pending = callStructured(
+      request(),
+      context({ mode: "auto_fallback", fallbackOrder: ["router9"], fallbackEnabled: true }),
+    ).catch((error: unknown) => error);
+
+    await vi.advanceTimersByTimeAsync(300_000);
+    const error = await pending;
+
+    expect((error as { code?: string }).code).toBe("timeout");
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

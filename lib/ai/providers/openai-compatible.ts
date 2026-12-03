@@ -241,7 +241,7 @@ async function chat(
   }
 
   try {
-    return await postChat(call, body);
+    return await postChat(call, body, call.timeoutMs);
   } catch (error) {
     const normalized = normalizeProviderError(error, [call.provider.key]);
     const unsupported =
@@ -262,10 +262,10 @@ async function chat(
           },
           prompt,
           call.temperature,
-          call.maxOutputTokens,
+          outputBudget(call, call.maxOutputTokens),
         ),
       };
-      return postChat(call, fallbackBody);
+      return postChat(call, fallbackBody, call.timeoutMs);
     }
     throw normalized;
   }

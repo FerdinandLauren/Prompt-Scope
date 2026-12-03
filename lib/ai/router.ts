@@ -18,6 +18,20 @@ import { AiError, isFallbackEligible, normalizeProviderError } from "@/lib/ai/er
 import type { StructuredOutcome } from "@/lib/ai/structured";
 
 const REQUEST_TIMEOUT_MS = 90_000;
+/**
+ * The builder (generate, improve) and the analyzer produce long structured
+ * answers, and the free 9Router models reason before answering. Those tasks get
+ * a five-minute ceiling — the longest wait a person will accept for one click.
+ * Other providers and the short tasks keep the original ceiling.
+ */
+const ROUTER9_LONG_TIMEOUT_MS = 300_000;
+const LONG_RUNNING_TASKS = new Set<AiTask>(["generate", "analyze", "improve"]);
+
+export function requestTimeoutFor(provider: ProviderId, task: AiTask): number {
+  if (provider === "router9" && LONG_RUNNING_TASKS.has(task)) return ROUTER9_LONG_TIMEOUT_MS;
+  return REQUEST_TIMEOUT_MS;
+}
+
 const MAX_ROUNDS = 2;
 const BASE_RETRY_DELAY_MS = 500;
 const MAX_RETRY_DELAY_MS = 5_000;
@@ -182,7 +196,7 @@ async function attempt<T>(
         maxOutputTokens: request.maxOutputTokens,
         label: request.label,
         thinkingLevel: request.thinkingLevel,
-        timeoutMs: request.timeoutMs ?? REQUEST_TIMEOUT_MS,
+        timeoutMs: request.timeoutMs ?? requestTimeoutFor(candidate.provider.id, request.task),
       },
       request.schema,
       request.validate,
@@ -253,6 +267,7 @@ export async function executeStructured<T>(
   }
 
   const failures: AiError[] = [];
+  let timedOutAtCeiling = false;
 
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
     const triedThisRound = new Set<string>();
@@ -288,10 +303,18 @@ export async function executeStructured<T>(
           }
         }
 
+        if (candidate.provider.id === "router9" && failure.code === "timeout") {
+          timedOutAtCeiling = true;
+        }
+
         if (!isFallbackEligible(failure)) throw failure;
         failures.push(failure);
       }
     }
+
+    // Five minutes is already the longest wait a person will accept. Retrying
+    // the round would double it, so the request ends with an honest timeout.
+    if (timedOutAtCeiling) break;
 
     const last = failures.at(-1);
     if (round === MAX_ROUNDS - 1 || !last) break;

@@ -278,6 +278,31 @@ describe("openai-compatible adapter", () => {
     expect((error as AiError).code).toBe("invalid_response");
     expect((error as AiError).safeMessage).toMatch(/output budget/i);
   });
+
+  it("aborts at the caller's timeout instead of a fixed default", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () =>
+              reject(new DOMException("Aborted", "AbortError")),
+            );
+          }),
+      ),
+    );
+
+    const pending = openAiCompatibleAdapter
+      .generateStructured(call({ timeoutMs: 5_000 }), schema)
+      .catch((thrown: unknown) => thrown);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    const error = await pending;
+
+    expect((error as AiError).code).toBe("timeout");
+    vi.useRealTimers();
+  });
 });
 
 describe("SSE parsing for streaming transport", () => {
