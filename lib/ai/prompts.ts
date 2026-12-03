@@ -189,7 +189,7 @@ Rules:
 7. Record every substantive edit in "changes" with the dimension it affects, what changed, and why.
 8. List anything you could not fix in "remainingLimitations".
 9. Never add commit, push, deployment, or destructive instructions unless the original explicitly requested them.
-10. Keep the revised prompt as short as it can be while preserving every requirement. "summary" at most 60 words; at most 10 changes of at most 25 words each; at most 5 assumptions and 5 remaining limitations.
+10. Keep the revised prompt as short as it can be while preserving every requirement; stay within about 1.5x the length of the original. "summary" at most 60 words; at most 10 changes of at most 25 words each; at most 5 assumptions and 5 remaining limitations.
 11. Return only JSON that satisfies the provided schema.`;
 }
 

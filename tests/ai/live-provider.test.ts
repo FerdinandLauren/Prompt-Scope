@@ -337,6 +337,35 @@ describe("live AI mode", () => {
     expect(improvement.preservedRequirements).toContain("Calm analytics dashboard");
   });
 
+  it("rejects a runaway revised prompt and names the ceiling on the retry", async () => {
+    const calls = stubProvider(() =>
+      responseWith({
+        improvedPrompt: "x".repeat(20_000),
+        summary: "Tightened the opening.",
+        changes: [{ dimension: "structure", change: "Grouped sections.", reason: "Readability." }],
+        preservedRequirements: [],
+        assumptions: [],
+        remainingLimitations: [],
+      }),
+    );
+
+    const error = await improvePrompt({
+      originalPrompt: ANALYZE_INPUT.prompt,
+      category: "ui_ux",
+      rubricVersion: "visual-uiux-v1",
+      priorities: [],
+      additionalInstructions: "",
+    }).catch((thrown: unknown) => thrown);
+
+    expect((error as { code?: string }).code).toBe("invalid_response");
+    expect(calls).toHaveLength(2);
+
+    const retry = calls[1] as { contents: Array<{ parts: Array<{ text: string }> }> };
+    const retryPrompt = retry.contents[0]!.parts[0]!.text;
+    expect(retryPrompt).toContain("keep it under 4000");
+    expect(retryPrompt).toContain("removing repetition, not requirements");
+  });
+
   it("drops priority labels that are not real dimensions before prompting the model", async () => {
     const calls = stubProvider(() =>
       responseWith({

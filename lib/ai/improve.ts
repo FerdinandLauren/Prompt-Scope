@@ -70,10 +70,22 @@ export async function improvePrompt(
       label: "improve",
       task: "improve",
       complexity: "high",
-      validate: (payload) =>
-        payload.improvedPrompt.trim().length < 80
-          ? "improvedPrompt must contain the full revised prompt"
-          : null,
+      validate: (payload) => {
+        const revised = payload.improvedPrompt.trim();
+        if (revised.length < 80) {
+          return "improvedPrompt must contain the full revised prompt";
+        }
+        // A model that writes without a ceiling keeps going until the token
+        // budget ends, which truncates the JSON and throws away the whole
+        // call. Bound the revision relative to the input so the retry has a
+        // target it can actually reach. Removing repetition is allowed;
+        // dropping requirements is not.
+        const ceiling = Math.max(4_000, Math.round(input.originalPrompt.length * 1.8));
+        if (revised.length > ceiling) {
+          return `improvedPrompt is ${revised.length} characters; keep it under ${ceiling} by removing repetition, not requirements`;
+        }
+        return null;
+      },
     },
     browserApiKey,
   );

@@ -420,7 +420,7 @@ describe("openai-compatible adapter", () => {
     const first = JSON.parse((mock.mock.calls[0]![1] as RequestInit).body as string);
     const second = JSON.parse((mock.mock.calls[1]![1] as RequestInit).body as string);
     expect(first.max_tokens).toBe(4_096);
-    expect(second.max_tokens).toBe(16_384);
+    expect(second.max_tokens).toBe(24_576);
   });
 
   it("escalates only once, then reports the failure", async () => {

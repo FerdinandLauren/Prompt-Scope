@@ -175,7 +175,7 @@ function assertComplete(payload: ChatPayload, label: string) {
       retryable: false,
       detail: "The provider stopped at max_tokens before the response was complete.",
       safeMessage:
-        "The model used its whole output budget before finishing. Try again, or switch to a different free model.",
+        "The model used its whole output budget before finishing, even after one larger retry. Nothing was saved. Try again, or pick a different model in Settings.",
       // A truncated response still burned tokens; record them so the ledger
       // shows the real cost of the failure.
       usage: usageFrom(payload),
@@ -283,13 +283,15 @@ function outputBudget(
  * only after proof keeps the common case cheap.
  */
 const REASONING_ESCALATION_FLOOR = 16_384;
+const REASONING_ESCALATION_LONG_FORM_FLOOR = 24_576;
 const REASONING_ESCALATION_CEILING = 32_768;
+const LONG_FORM_LABELS = new Set(["generate", "analyze", "improve"]);
 
-function escalatedBudget(requested: number): number {
-  return Math.min(
-    REASONING_ESCALATION_CEILING,
-    Math.max(requested * 3, REASONING_ESCALATION_FLOOR),
-  );
+function escalatedBudget(requested: number, label: string): number {
+  const floor = LONG_FORM_LABELS.has(label)
+    ? REASONING_ESCALATION_LONG_FORM_FLOOR
+    : REASONING_ESCALATION_FLOOR;
+  return Math.min(REASONING_ESCALATION_CEILING, Math.max(requested * 3, floor));
 }
 
 function isBudgetExhausted(error: unknown): boolean {
@@ -426,11 +428,23 @@ async function generateStructured<T>(
       } catch (error) {
         if (escalated || !isBudgetExhausted(error)) throw error;
         escalated = true;
-        const budget = escalatedBudget(call.maxOutputTokens);
+        const budget = escalatedBudget(call.maxOutputTokens, call.label);
         console.warn(
           `[promptscope] retrying ${call.label} on ${call.provider.id}/${call.model} with ${budget} output tokens after running out at ${call.maxOutputTokens}`,
         );
-        return request(prompt, budget);
+        try {
+          return await request(prompt, budget);
+        } catch (retryError) {
+          // Name the outcome of the second attempt: a provider that caps
+          // output below the requested budget looks identical to a model that
+          // simply wrote too much until this line exists.
+          const detail =
+            retryError instanceof AiError ? `${retryError.code}: ${retryError.detail ?? ""}` : "unknown";
+          console.warn(
+            `[promptscope] retry for ${call.label} at ${budget} tokens also failed (${detail})`,
+          );
+          throw retryError;
+        }
       }
     },
   });
