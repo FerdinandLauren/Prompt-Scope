@@ -168,12 +168,16 @@ function usageFrom(payload: ChatPayload): TokenUsage | undefined {
   return { inputTokens, outputTokens, totalTokens };
 }
 
-function assertComplete(payload: ChatPayload, label: string) {
+function assertComplete(payload: ChatPayload, label: string, budget?: number) {
   const reason = payload.choices?.[0]?.finish_reason;
   if (reason === "length") {
+    const completion = payload.usage?.completion_tokens ?? "unreported";
     throw new AiError("invalid_response", `${label}: the provider response was truncated.`, {
       retryable: false,
-      detail: "The provider stopped at max_tokens before the response was complete.",
+      // The requested budget and the reported completion together show whether
+      // the model wrote too much or the gateway capped output below the
+      // request. Without both numbers that difference is invisible.
+      detail: `The provider stopped at max_tokens before the response was complete (completion_tokens=${completion}${budget ? `, requested=${budget}` : ""}).`,
       safeMessage:
         "The model used its whole output budget before finishing, even after one larger retry. Nothing was saved. Try again, or pick a different model in Settings.",
       // A truncated response still burned tokens; record them so the ledger
@@ -382,7 +386,7 @@ async function chat(
 
 async function generateText(call: AdapterCall): Promise<GeneratedText> {
   const payload = await chat(call, call.userPrompt);
-  assertComplete(payload, call.label);
+  assertComplete(payload, call.label, outputBudget(call, call.maxOutputTokens));
   const text = textFrom(payload);
   if (!text.trim()) throw emptyResponseError(call, payload);
   return { text, usage: usageFrom(payload) };
@@ -396,7 +400,7 @@ async function generateStructured<T>(
   const jsonSchema = toOpenAiJsonSchema(schema);
   let escalated = false;
 
-  const request = async (prompt: string, budget?: number) => {
+  const request = async (prompt: string, budget = outputBudget(call, call.maxOutputTokens)) => {
     const payload = await chat(
       call,
       prompt,
@@ -411,7 +415,7 @@ async function generateStructured<T>(
       },
       budget,
     );
-    assertComplete(payload, call.label);
+    assertComplete(payload, call.label, budget);
     const text = textFrom(payload);
     if (!text.trim()) throw emptyResponseError(call, payload);
     return { text, usage: usageFrom(payload) };

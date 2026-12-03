@@ -382,6 +382,11 @@ describe("openai-compatible adapter", () => {
 
     expect((error as AiError).code).toBe("invalid_response");
     expect((error as AiError).safeMessage).toMatch(/output budget/i);
+    // The detail pairs the reported completion with the budget that was
+    // requested, so a provider-side cap is distinguishable from a model that
+    // simply wrote too much.
+    expect((error as AiError).detail).toMatch(/completion_tokens=/);
+    expect((error as AiError).detail).toMatch(/requested=\d+/);
     // The failure still consumed tokens; the ledger needs to see them.
     expect((error as AiError).usage).toEqual({
       inputTokens: 120,
