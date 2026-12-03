@@ -261,15 +261,29 @@ async function chat(
     return await postChat(call, body, call.timeoutMs);
   } catch (error) {
     const normalized = normalizeProviderError(error, [call.provider.key]);
+    /**
+     * A provider whose structured-output capability is "adapter" treats
+     * `response_format` as an optimisation: the answer is validated with Zod
+     * either way. A "generic" schema rejection names no field (Vikey answers
+     * "Invalid request."), so a message-only check would leave every
+     * structured task permanently broken on that model.
+     */
+    const namesTheParameter = /response_format|json_schema|json schema|response format|unsupported/i.test(
+      normalized.detail ?? "",
+    );
+    const genericRejection =
+      call.provider.meta.capabilities.schemaRejection === "generic";
     const unsupported =
-      schemaBody &&
+      Boolean(schemaBody) &&
       normalized.code === "invalid_request" &&
-      /response_format|json_schema|json schema|response format|unsupported/i.test(
-        normalized.detail ?? "",
-      );
+      (namesTheParameter || genericRejection);
 
     if (unsupported) {
-      schemaUnsupported.add(key);
+      // An explicit rejection is proof; a generic one only becomes proof when
+      // the retry succeeds. Remembering it too early would disable structured
+      // output for a model whose real problem was something else.
+      if (namesTheParameter) schemaUnsupported.add(key);
+
       // Without `response_format`, the prompt itself must ask for JSON.
       const fallbackBody = {
         ...baseBody(
@@ -282,7 +296,21 @@ async function chat(
           outputBudget(call, call.maxOutputTokens),
         ),
       };
-      return postChat(call, fallbackBody, call.timeoutMs);
+
+      try {
+        const payload = await postChat(call, fallbackBody, call.timeoutMs);
+        if (genericRejection) schemaUnsupported.add(key);
+        return payload;
+      } catch (retryError) {
+        const retried = normalizeProviderError(retryError, [call.provider.key]);
+        if (retried.code !== "invalid_request") throw retried;
+        throw new AiError("invalid_request", `${call.label}: the provider rejected the request.`, {
+          status: retried.status,
+          retryable: false,
+          detail: retried.detail,
+          safeMessage: `${call.provider.meta.label} rejected this task for ${call.model}, even without structured output. Pick another model in Settings — for Vikey, vikey/agent-gpt routes to a model that supports it.`,
+        });
+      }
     }
     throw normalized;
   }

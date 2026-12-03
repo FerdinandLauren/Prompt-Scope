@@ -22,6 +22,14 @@ export type TaskComplexity = "simple" | "medium" | "high";
  */
 export type ProviderCapabilities = {
   structuredOutput: "native" | "adapter";
+  /**
+   * How a rejected `response_format` is reported. "reported" (the default)
+   * names the parameter, so the adapter can match it. "generic" means the
+   * gateway returns a 400 that names no field (Vikey answers "Invalid
+   * request."), so the adapter retries once without the schema and remembers
+   * the decision for that provider and model.
+   */
+  schemaRejection?: "reported" | "generic";
   streaming: boolean;
   toolCalling: boolean;
   usageReporting: boolean;

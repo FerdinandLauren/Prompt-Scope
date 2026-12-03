@@ -163,6 +163,85 @@ describe("openai-compatible adapter", () => {
     expect(retryBody.messages[0].content).toContain("Return only the complete JSON object");
   });
 
+  it("retries without response_format when an adapter gateway returns a generic 400", async () => {
+    // Vikey answers a rejected response_format with "Invalid request." and no
+    // field name, so the old message check never fired and Analyze stayed
+    // broken for the model. The adapter capability makes the retry safe.
+    let calls = 0;
+    const mock = fetchMock(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return jsonResponse({ error: { message: "Invalid request." } }, { status: 400 });
+      }
+      return completion(JSON.stringify({ ok: true, note: "no schema" }));
+    });
+
+    const result = await openAiCompatibleAdapter.generateStructured(
+      call({ model: "vikey/generic-400-model" }),
+      schema,
+    );
+
+    expect(result.data).toEqual({ ok: true, note: "no schema" });
+    expect(calls).toBe(2);
+    const first = JSON.parse((mock.mock.calls[0]![1] as RequestInit).body as string);
+    const retry = JSON.parse((mock.mock.calls[1]![1] as RequestInit).body as string);
+    expect(first.response_format.type).toBe("json_schema");
+    expect(retry.response_format).toBeUndefined();
+  });
+
+  it("remembers that a model rejects response_format instead of paying for a retry every time", async () => {
+    let calls = 0;
+    const mock = fetchMock(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return jsonResponse({ error: { message: "Invalid request." } }, { status: 400 });
+      }
+      return completion(JSON.stringify({ ok: true, note: "remembered" }));
+    });
+
+    const model = "vikey/remembered-400-model";
+    await openAiCompatibleAdapter.generateStructured(call({ model }), schema);
+    await openAiCompatibleAdapter.generateStructured(call({ model }), schema);
+
+    expect(calls).toBe(3);
+    const third = JSON.parse((mock.mock.calls[2]![1] as RequestInit).body as string);
+    expect(third.response_format).toBeUndefined();
+  });
+
+  it("explains a persistent rejection instead of telling the user to check fields", async () => {
+    fetchMock(async () =>
+      jsonResponse({ error: { message: "Invalid request." } }, { status: 400 }),
+    );
+
+    const error = await openAiCompatibleAdapter
+      .generateStructured(call({ model: "vikey/persistent-400-model" }), schema)
+      .catch((thrown: unknown) => thrown);
+
+    expect((error as AiError).code).toBe("invalid_request");
+    expect((error as AiError).safeMessage).toMatch(/pick another model/i);
+    expect((error as AiError).safeMessage).toContain("vikey/persistent-400-model");
+  });
+
+  it("does not disable structured output for a model after an unexplained rejection", async () => {
+    // Only a rejection that proves the schema is at fault is remembered. If
+    // the retry also fails, the next attempt must still try the schema.
+    let calls = 0;
+    const mock = fetchMock(async () => {
+      calls += 1;
+      if (calls <= 2) {
+        return jsonResponse({ error: { message: "Invalid request." } }, { status: 400 });
+      }
+      return completion(JSON.stringify({ ok: true, note: "schema back" }));
+    });
+
+    const model = "vikey/unexplained-400-model";
+    await openAiCompatibleAdapter.generateStructured(call({ model }), schema).catch(() => null);
+    await openAiCompatibleAdapter.generateStructured(call({ model }), schema);
+
+    const third = JSON.parse((mock.mock.calls[2]![1] as RequestInit).body as string);
+    expect(third.response_format.type).toBe("json_schema");
+  });
+
   it("lists only well-formed models and keeps reported context windows", async () => {
     fetchMock(async () =>
       jsonResponse({

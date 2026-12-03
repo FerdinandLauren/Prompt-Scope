@@ -139,7 +139,10 @@ export const PROVIDER_META: Record<ProviderId, ProviderMeta> = {
     capabilities: {
       // Vikey documents OpenAI-style response_format for models that support
       // it; the adapter asks for a schema and always validates with Zod.
+      // A rejected response_format comes back as a generic "Invalid request."
+      // with no field name, so the adapter must retry without it to learn.
       structuredOutput: "adapter",
+      schemaRejection: "generic",
       streaming: true,
       toolCalling: true,
       usageReporting: true,
