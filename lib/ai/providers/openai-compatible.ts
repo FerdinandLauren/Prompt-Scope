@@ -143,6 +143,9 @@ function assertComplete(payload: ChatPayload, label: string) {
       detail: "The provider stopped at max_tokens before the response was complete.",
       safeMessage:
         "The model used its whole output budget before finishing. Try again, or switch to a different free model.",
+      // A truncated response still burned tokens; record them so the ledger
+      // shows the real cost of the failure.
+      usage: usageFrom(payload),
     });
   }
   if (reason === "content_filter") {

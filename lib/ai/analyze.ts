@@ -10,6 +10,7 @@ import { buildAnalysisInstruction, buildAnalysisPrompt } from "@/lib/ai/prompts"
 import { calculateOverallScore, fingerprintPrompt } from "@/lib/scoring/calculate-score";
 import type { DimensionKey, EvaluationSnapshot } from "@/types/evaluation";
 import { rejectionMessage } from "@/lib/ai/response-quality";
+import { analysisCacheKey, readAnalysisCache, writeAnalysisCache } from "@/lib/ai/analysis-cache";
 
 export type AnalyzeInput = {
   prompt: string;
@@ -18,22 +19,60 @@ export type AnalyzeInput = {
   rubricVersion: string;
 };
 
+/**
+ * Identical analyses that arrive together share one provider call. Without
+ * this, two tabs (or a double click) both miss the cache and pay twice.
+ */
+const inFlightAnalyses = new Map<string, Promise<EvaluationSnapshot>>();
+
 export async function analyzePrompt(
-  { prompt, title, category, rubricVersion }: AnalyzeInput,
+  input: AnalyzeInput,
   browserApiKey?: string | AiRequestContext,
 ): Promise<EvaluationSnapshot> {
   const status = getAiStatus(browserApiKey);
 
   if (status.mode === "demo") {
     return heuristicEvaluate({
-      prompt,
-      category,
-      rubricVersion: rubricVersion || getRubricVersionForCategory(category),
-      title,
+      prompt: input.prompt,
+      category: input.category,
+      rubricVersion: input.rubricVersion || getRubricVersionForCategory(input.category),
+      title: input.title,
       id: crypto.randomUUID(),
     });
   }
 
+  const rubric = input.rubricVersion || getRubricVersionForCategory(input.category);
+  const key = analysisCacheKey({
+    prompt: input.prompt,
+    category: input.category,
+    rubricVersion: rubric,
+    provider: status.provider ?? "unknown",
+    model: status.model ?? "unknown",
+  });
+
+  const cached = readAnalysisCache(key);
+  if (cached) return { ...cached, cached: true };
+
+  const pending = inFlightAnalyses.get(key);
+  if (pending) return pending;
+
+  const run = analyzeLive(input, browserApiKey)
+    .then((snapshot) => {
+      writeAnalysisCache(key, snapshot);
+      return snapshot;
+    })
+    .finally(() => {
+      inFlightAnalyses.delete(key);
+    });
+
+  inFlightAnalyses.set(key, run);
+  return run;
+}
+
+async function analyzeLive(
+  { prompt, title, category, rubricVersion }: AnalyzeInput,
+  browserApiKey?: string | AiRequestContext,
+): Promise<EvaluationSnapshot> {
   const { data, model } = await callStructured(
     {
       systemInstruction: buildAnalysisInstruction(category),

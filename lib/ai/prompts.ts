@@ -143,7 +143,14 @@ ${rubricBlock(category)}
 Severity levels for weaknesses:
 ${severityGuidance}
 
-Report a weakness only when the prompt genuinely lacks or contradicts something. It is correct to return an empty weaknesses array for a strong prompt. Missing information must be phrased as the specific information the prompt does not provide. Contradictions must be supported by the two conflicting excerpts you quote in the problem text. Never raise a score because the prompt contains more words.`;
+Report a weakness only when the prompt genuinely lacks or contradicts something. It is correct to return an empty weaknesses array for a strong prompt. Missing information must be phrased as the specific information the prompt does not provide. Contradictions must be supported by the two conflicting excerpts you quote in the problem text. Never raise a score because the prompt contains more words.
+
+Output discipline:
+- "summary": at most 60 words.
+- Each dimension explanation: at most 35 words. Give the verdict and the reason in one or two sentences.
+- At most 3 strengths, 4 weaknesses, 3 contradictions, 4 recommendations and 5 missing-information items.
+- Each strength, weakness, contradiction and recommendation: at most 30 words. Each evidence excerpt: at most 20 words, quoted verbatim.
+- A short answer that names the real issues beats a long one. Do not repeat the same point across fields and do not add generic advice.`;
 }
 
 export function buildAnalysisPrompt({
@@ -182,7 +189,8 @@ Rules:
 7. Record every substantive edit in "changes" with the dimension it affects, what changed, and why.
 8. List anything you could not fix in "remainingLimitations".
 9. Never add commit, push, deployment, or destructive instructions unless the original explicitly requested them.
-10. Return only JSON that satisfies the provided schema.`;
+10. Keep the revised prompt as short as it can be while preserving every requirement. "summary" at most 60 words; at most 10 changes of at most 25 words each; at most 5 assumptions and 5 remaining limitations.
+11. Return only JSON that satisfies the provided schema.`;
 }
 
 export function buildImprovementPrompt({

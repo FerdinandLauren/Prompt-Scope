@@ -135,6 +135,23 @@ usage table records the provider and model that served each request.
 If 9Router is unreachable, the request fails with a clear provider error and the
 rest of the app keeps working. Demo Mode is unaffected.
 
+### Token thrift
+
+The free tier is metered per token, and reasoning models spend most of their
+budget before writing an answer. PromptScope therefore:
+
+- **Caches live evaluations for 30 minutes.** The key is a SHA-256 of the
+  prompt plus category, rubric, provider and model. Repeating an identical
+  Analyze returns instantly and is labelled `cached result` in the UI;
+  changing the prompt or the model recomputes. The cache lives in the server
+  process, so it resets on restart and is not shared between instances.
+- **Shares one provider call** when identical analyses arrive at the same time.
+- **Caps field lengths in the prompt** (summary 60 words, each explanation 35,
+  at most 3 strengths / 4 weaknesses / 4 recommendations). The Zod limits stay
+  generous, so a model that ignores the cap is displayed rather than rejected.
+- **Records tokens from failed attempts** when the gateway reports them, so
+  `/api/ai/usage` shows wasted spend instead of counting it as zero.
+
 ---
 
 ## 5. Troubleshooting

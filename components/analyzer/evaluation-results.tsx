@@ -101,6 +101,7 @@ export function EvaluationResults({
               <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-ink-3">
                 {category} · {formatDate(snapshot.createdAt)}
                 {snapshot.model ? ` · ${snapshot.model}` : " · rule-based evaluator"}
+                {snapshot.cached ? " · cached result" : ""}
               </span>
             </div>
           </div>

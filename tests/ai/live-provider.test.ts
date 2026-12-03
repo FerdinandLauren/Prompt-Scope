@@ -3,6 +3,7 @@ import { evaluationDimensions } from "@/config/evaluation-rubric";
 import { AiError } from "@/lib/ai/errors";
 import { __setProviderForTests, getAiStatus } from "@/lib/ai/client";
 import { analyzePrompt } from "@/lib/ai/analyze";
+import { __resetAnalysisCacheForTests } from "@/lib/ai/analysis-cache";
 import { generatePrompt } from "@/lib/ai/generate";
 import { improvePrompt } from "@/lib/ai/improve";
 import { defaultSliders } from "@/config/presets";
@@ -68,6 +69,7 @@ const ANALYZE_INPUT = {
 
 describe("live AI mode", () => {
   beforeEach(() => {
+    __resetAnalysisCacheForTests();
     process.env.GEMINI_API_KEY = "test-key-not-real";
     process.env.GEMINI_MODEL = "gemini-3.8-flash";
   });
@@ -124,6 +126,47 @@ describe("live AI mode", () => {
     expect(params.config.thinkingConfig).toEqual({ thinkingLevel: "LOW" });
     expect(params.config.maxOutputTokens).toBeGreaterThanOrEqual(4096);
     expect(params.contents[0]!.parts[0]!.text).toContain(ANALYZE_INPUT.prompt);
+  });
+
+  it("reuses a cached evaluation for an identical prompt and model", async () => {
+    const calls = stubProvider(() => responseWith(validEvaluationPayload()));
+    const first = await analyzePrompt(ANALYZE_INPUT);
+    const second = await analyzePrompt(ANALYZE_INPUT);
+
+    expect(calls).toHaveLength(1);
+    expect(first.cached).toBeUndefined();
+    expect(second.cached).toBe(true);
+    expect(second.overallScore).toBe(first.overallScore);
+  });
+
+  it("does not reuse a cached evaluation for a different model", async () => {
+    const calls = stubProvider(() => responseWith(validEvaluationPayload()));
+    await analyzePrompt(ANALYZE_INPUT);
+
+    process.env.GEMINI_MODEL = "gemini-3.9-flash";
+    await analyzePrompt(ANALYZE_INPUT);
+
+    expect(calls).toHaveLength(2);
+  });
+
+  it("shares one provider call when identical analyses overlap", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const calls = stubProvider(async () => {
+      await gate;
+      return responseWith(validEvaluationPayload());
+    });
+
+    const first = analyzePrompt(ANALYZE_INPUT);
+    const second = analyzePrompt(ANALYZE_INPUT);
+    await Promise.resolve();
+    release();
+    const [a, b] = await Promise.all([first, second]);
+
+    expect(calls).toHaveLength(1);
+    expect(a.overallScore).toBe(b.overallScore);
   });
 
   it("calculates the overall score on the server instead of trusting the model", async () => {

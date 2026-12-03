@@ -230,6 +230,9 @@ async function attempt<T>(
       latencyMs,
       ok: false,
       errorCode: normalized.code,
+      // Keep whatever the provider reported for the failed call, so wasted
+      // tokens are visible instead of being counted as zero.
+      usage: normalized.usage,
     });
     throw normalized;
   }

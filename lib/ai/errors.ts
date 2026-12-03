@@ -14,12 +14,24 @@ export type AiErrorCode =
   | "provider_overloaded"
   | "throttled";
 
+export type AiErrorUsage = {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+};
+
 export class AiError extends Error {
   readonly code: AiErrorCode;
   readonly status: number;
   readonly retryable: boolean;
   /** Provider hint, in milliseconds, from a Retry-After header when present. */
   readonly retryAfterMs?: number;
+  /**
+   * Token usage the provider reported for a failed call. Kept so the usage
+   * ledger can show tokens that a failure consumed instead of silently
+   * counting them as zero.
+   */
+  readonly usage?: AiErrorUsage;
   /**
    * Raw provider detail, kept for server-side logging only. It is never
    * returned to the browser: routes send `userMessageForCode[code]`.
@@ -42,6 +54,7 @@ export class AiError extends Error {
       detail?: string;
       retryAfterMs?: number;
       safeMessage?: string;
+      usage?: AiErrorUsage;
     } = {},
   ) {
     super(message);
@@ -59,6 +72,7 @@ export class AiError extends Error {
     this.retryAfterMs = options.retryAfterMs;
     this.detail = options.detail;
     this.safeMessage = options.safeMessage;
+    this.usage = options.usage;
     if (options.cause !== undefined) this.cause = options.cause;
   }
 }

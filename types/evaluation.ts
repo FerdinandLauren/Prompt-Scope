@@ -49,6 +49,8 @@ export type EvaluationSnapshot = {
   recommendations: string[];
   promptHash: string;
   model?: string;
+  /** True when this evaluation was served from the analysis cache. */
+  cached?: boolean;
 };
 
 export type ImprovementChange = {

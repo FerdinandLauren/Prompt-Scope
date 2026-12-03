@@ -4,6 +4,7 @@ import { AiError } from "@/lib/ai/errors";
 import { __setProviderForTests, getAiStatus, getProvider } from "@/lib/ai/client";
 import { callStructured } from "@/lib/ai/provider";
 import { analyzePrompt } from "@/lib/ai/analyze";
+import { __resetAnalysisCacheForTests } from "@/lib/ai/analysis-cache";
 import { evaluationResponseSchema } from "@/lib/ai/schemas";
 import { BROWSER_API_KEY_HEADER, resolveBrowserApiKey } from "@/lib/security/browser-api-key";
 
@@ -43,6 +44,7 @@ function stubProvider() {
 
 describe("request-scoped browser keys", () => {
   beforeEach(() => {
+    __resetAnalysisCacheForTests();
     delete process.env.GEMINI_API_KEY;
     process.env.GEMINI_MODEL = "gemini-3.8-flash";
   });

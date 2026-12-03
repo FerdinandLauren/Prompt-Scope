@@ -293,6 +293,7 @@ describe("openai-compatible adapter", () => {
     fetchMock(async () =>
       jsonResponse({
         choices: [{ message: { content: '{"ok": true, "note": "unfin' }, finish_reason: "length" }],
+        usage: { prompt_tokens: 120, completion_tokens: 8_192, total_tokens: 8_312 },
       }),
     );
 
@@ -302,6 +303,12 @@ describe("openai-compatible adapter", () => {
 
     expect((error as AiError).code).toBe("invalid_response");
     expect((error as AiError).safeMessage).toMatch(/output budget/i);
+    // The failure still consumed tokens; the ledger needs to see them.
+    expect((error as AiError).usage).toEqual({
+      inputTokens: 120,
+      outputTokens: 8_192,
+      totalTokens: 8_312,
+    });
   });
 
   it("aborts at the caller's timeout instead of a fixed default", async () => {
