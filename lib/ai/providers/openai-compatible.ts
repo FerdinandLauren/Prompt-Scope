@@ -398,9 +398,15 @@ async function generateStructured<T>(
   validate?: (data: T) => string | null,
 ) {
   const jsonSchema = toOpenAiJsonSchema(schema);
+  // Once an escalation has been paid for, every later attempt in this call
+  // must keep the larger budget. Dropping back to the original value on the
+  // schema-recovery retry would re-truncate the same request and lose the
+  // work twice.
+  let budgetInUse = outputBudget(call, call.maxOutputTokens);
   let escalated = false;
 
-  const request = async (prompt: string, budget = outputBudget(call, call.maxOutputTokens)) => {
+  const request = async (prompt: string, budget = budgetInUse) => {
+    budgetInUse = budget;
     const payload = await chat(
       call,
       prompt,

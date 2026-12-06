@@ -428,6 +428,38 @@ describe("openai-compatible adapter", () => {
     expect(second.max_tokens).toBe(24_576);
   });
 
+  it("keeps the escalated budget on the schema-recovery retry", async () => {
+    // Attempt 1 truncates, so the budget is raised. Attempt 2 returns
+    // malformed JSON, which triggers runStructuredAttempt's own retry. That
+    // third attempt must not fall back to the original budget.
+    let calls = 0;
+    const mock = fetchMock(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return jsonResponse({
+          choices: [{ message: { content: "" }, finish_reason: "length" }],
+          usage: { prompt_tokens: 100, completion_tokens: 4_096, total_tokens: 4_196 },
+        });
+      }
+      if (calls === 2) return completion("not json at all");
+      return completion(JSON.stringify({ ok: true, note: "recovered" }));
+    });
+
+    const result = await openAiCompatibleAdapter.generateStructured(
+      call({ label: "analyze", maxOutputTokens: 4_096 }),
+      schema,
+    );
+
+    expect(result.data).toEqual({ ok: true, note: "recovered" });
+    const budgets = mock.mock.calls.map(
+      (entry) => JSON.parse((entry[1] as RequestInit).body as string).max_tokens as number,
+    );
+    expect(budgets).toHaveLength(3);
+    expect(budgets[0]).toBe(4_096);
+    expect(budgets[1]).toBe(24_576);
+    expect(budgets[2]).toBe(24_576);
+  });
+
   it("escalates only once, then reports the failure", async () => {
     const mock = fetchMock(async () =>
       jsonResponse({
