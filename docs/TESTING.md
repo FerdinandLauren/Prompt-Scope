@@ -1,11 +1,11 @@
 # PromptScope — Testing & QA report
 
-Verified 16 November 2026. Every number below came from a command that was actually run against this repository; nothing here is projected.
+Verified 10 December 2026. Every number below came from a command that was actually run against this repository; nothing here is projected.
 
 ## 1. Automated tests
 
 ```bash
-npm test        # vitest, 293 tests, 26 files
+npm test        # vitest, 329 tests, 30 files
 npm run typecheck
 npm run lint
 npm run build
@@ -22,7 +22,10 @@ npm run build
 | Request validation | `tests/validation/schemas.test.ts` | 25 | Objective is required with a floor; all 20 categories accepted; optional depth/agent/brief keep legacy payloads valid; unknown depth/agent rejected; brief requires sections and a real objective, rejects unknown sources/categories, defaults assumptions and unknowns; discovery accepts accumulated answers, defaults answers, bounds the budget and answer count, rejects unknown statuses, and rejects short or overlong ideas; a browser-supplied `overallScore` is dropped rather than trusted. |
 | Analyzer engine | `tests/ai/heuristic-analyzer.test.ts` | 13 | All eight dimensions return integers in range; overall score matches the shared formula; evaluation is deterministic; ordering holds (vague < average < structured); brevity is penalised; repeated signal words cannot reach a perfect score. |
 | Evidence honesty | `tests/ai/evidence.test.ts` | 4 | A well-specified prompt yields no fabricated weakness; quoted evidence is verbatim from the prompt; no evidence is attached when the prompt contains no vague wording; a "detected but thin" dimension never claims the signal is missing. |
-| Live provider | `tests/ai/live-provider.test.ts` | 15 | Live mode is detected without exposing the key; the request uses structured JSON with a schema and the rubric; the server computes the overall score even when the model returns its own; a malformed response triggers exactly one retry with corrective feedback; an empty response, a 429, a rejected key and a missing model each map to a distinct, non-leaking error. |
+| Live provider | `tests/ai/live-provider.test.ts` | 19 | Live mode is detected without exposing the key; the request uses structured JSON with a schema and the rubric; the server computes the overall score even when the model returns its own; a malformed response triggers exactly one retry with corrective feedback; an empty response, a 429, a rejected key and a missing model each map to a distinct, non-leaking error. |
+| Analysis cache | `tests/ai/analysis-cache.test.ts` | 5 | Cache keys are stable after line-ending normalisation, change when the model or rubric changes, expire after thirty minutes, evict the least recently used entry and return a written snapshot. |
+| Structured output | `tests/ai/structured.test.ts` | 4 | Empty answers keep their finish reason, repeated invalid shapes name failing paths, parse failures avoid echoing model output, and one corrective retry can recover. |
+| Prompt limits | `tests/ai/prompt-brevity.test.ts` | 2 | Analysis and improvement fields are capped while a revised prompt stays within its output ceiling. |
 | Provider errors | `tests/ai/errors.test.ts` | 11 | Mapping for 429 / quota / 401 / 403 / 400 / 404 / 5xx / timeout / network; retryability is derived correctly; user-facing messages never contain provider text; normalised provider errors are never marked safe to display verbatim. |
 | Provider schemas | `tests/ai/schemas.test.ts` | 11 | Structural validation of AI output; duplicate or missing dimensions are rejected; unsupported JSON-Schema keywords are stripped before the request while enums and required fields survive. |
 | Rate limiting | `tests/ai/throttle.test.ts` | 7 | Requests are allowed up to the ceiling, then blocked with a retryable `throttled` error; buckets are per client; the window resets; a nonsense env value falls back to the safe default. |
@@ -35,12 +38,12 @@ npm run build
 | Key and theme preferences | `tests/ui/settings-preferences.test.ts` | 12 | Session storage is the default; the device copy appears only after opt-in; clear removes both; theme falls back to `system`, rejects invalid values, and the pre-paint script matches the storage key. |
 | Settings integration | `tests/ui/browser-key-settings.test.ts` | 6 | The key header is attached to `/api/ai/*` only, never third-party URLs; extra headers are preserved; source copy distinguishes server, browser and demo. |
 | Theme tokens | `tests/ui/theme-tokens.test.ts` | 16 | Both blocks define every semantic token; light is genuinely light; foreground/background pairs clear WCAG AA in both themes. |
-| OpenAI-compatible adapter | `tests/ai/openai-compatible.test.ts` | 9 | Bearer auth and chat/completions shape; structured JSON returned with token usage; one repair retry on invalid JSON; 429 + Retry-After maps to a retryable redacted error; a gateway that rejects `response_format` is retried without it; model listing filters malformed entries; verify calls models then a tiny generation; a missing base URL fails before the network; SSE deltas are parsed defensively. |
+| OpenAI-compatible adapter | `tests/ai/openai-compatible.test.ts` | 23 | Bearer auth and chat/completions shape; structured JSON returned with token usage; one repair retry on invalid JSON; 429 + Retry-After maps to a retryable redacted error; a gateway that rejects `response_format` is retried without it; model listing filters malformed entries; verify calls models then a tiny generation; a missing base URL fails before the network; SSE deltas are parsed defensively. |
 | Multi-provider routing | `tests/ai/router.test.ts` | 9 | A transient failure switches provider while preserving the system instruction and prompt verbatim; a rejected key never falls back; `auto` never switches; `manual` honours its provider with fallback off and switches only when enabled; the busy Gemini model still retries its fallback model; an over-budget Retry-After is not waited on; missing keys report `missing_api_key`; a configured-but-unusable provider reports `unsupported_capability`. |
 | Health and usage | `tests/ai/health-usage.test.ts` | 9 | Untested versus connected; disabled and not-configured states; success rate and average latency; recovery after a later success; rejected key → connection failure; rate-limit cooldown expiry; usage records reported tokens and marks absent usage unavailable; providers are kept separate; the ledger is bounded at 200 records and 12 recent entries. |
 | Provider settings | `tests/ui/ai-provider-settings.test.ts` | 8 | Per-provider keys default to session storage and move only on opt-in; Gemini delegates to the legacy key; placeholders are rejected and clear removes both copies; keys and non-secret config attach only to own `/api/ai/*` URLs; the config header stays absent while everything is default; base URLs require https or localhost; unknown providers/routing values are dropped while valid siblings survive; fallback order is deduplicated. |
 
-**Result:** 293 passed / 293. TypeScript: no errors. ESLint: no errors or warnings. Production build: clean,
+**Result:** 329 passed / 329. TypeScript: no errors. ESLint: no errors or warnings. Production build: clean,
 including `/api/ai/discover`, `/api/ai/models` and `/api/ai/usage`.
 
 Three defects were found by these tests and fixed rather than worked around:

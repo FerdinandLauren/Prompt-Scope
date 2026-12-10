@@ -174,7 +174,7 @@ flow, the sample ideas, the analyzer, the improver, the radar comparison and his
 | `npm run start` | Serve the production build |
 | `npm run typecheck` | TypeScript, no emit |
 | `npm run lint` | ESLint |
-| `npm test` | Vitest suite (293 tests) |
+| `npm test` | Vitest suite (329 tests) |
 | `npm run check` | Typecheck + lint + tests |
 
 The browser QA harnesses need a running app and Chrome:
@@ -317,7 +317,7 @@ docs all read from it.
 
 ## Quality
 
-- **293 tests** across config/domain integrity, discovery behaviour, draft composition by depth and
+- **329 tests** across config/domain integrity, discovery behaviour, draft composition by depth and
   agent, builder-draft persistence, scoring, comparison maths, request validation, the analyzer engine,
   evidence honesty, the live provider path, request-scoped keys, connection verification, error
   mapping, schemas, throttling, storage, settings, theme tokens, the OpenAI-compatible adapter,
